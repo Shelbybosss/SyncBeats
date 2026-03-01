@@ -6,7 +6,7 @@ require('dotenv').config();
 const cookieParser = require('cookie-parser');
 const { OAuth2Client } = require('google-auth-library');
 const jwt = require('jsonwebtoken');
-const db = require('./db');
+const { connectDB, User, Playlist } = require('./db');
 
 const app = express();
 const server = http.createServer(app);
@@ -15,6 +15,10 @@ const server = http.createServer(app);
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
 const JWT_SECRET = process.env.JWT_SECRET || 'syncbeats_super_secret_key_2026'; // Fallback for dev
 const client = new OAuth2Client(GOOGLE_CLIENT_ID);
+
+// Connect to MongoDB
+connectDB();
+
 const io = new Server(server, {
   cors: { origin: '*' }
 });
@@ -60,27 +64,13 @@ app.post('/api/auth/google', async (req, res) => {
     const { sub: googleId, email, name, picture } = payload;
 
     // Check if user exists, or insert
-    db.get('SELECT id FROM users WHERE google_id = ?', [googleId], (err, row) => {
-      if (err) return res.status(500).json({ error: 'Database error' });
+    let user = await User.findOne({ googleId });
+    if (!user) {
+      user = await User.create({ googleId, email, name, picture });
+    }
 
-      let userId;
-      if (row) {
-        // User exists, just sign token
-        userId = row.id;
-        signAndSendToken(res, userId, googleId, email, name, picture);
-      } else {
-        // Insert new user
-        db.run(
-          'INSERT INTO users (google_id, email, name, picture) VALUES (?, ?, ?, ?)',
-          [googleId, email, name, picture],
-          function (err) {
-            if (err) return res.status(500).json({ error: 'Database error' });
-            userId = this.lastID;
-            signAndSendToken(res, userId, googleId, email, name, picture);
-          }
-        );
-      }
-    });
+    signAndSendToken(res, user._id, user.googleId, user.email, user.name, user.picture);
+
   } catch (err) {
     console.error('Google Auth Error:', err);
     res.status(401).json({ error: 'Authentication failed' });
@@ -110,36 +100,36 @@ app.post('/api/auth/logout', (req, res) => {
 });
 
 // Get Playlist
-app.get('/api/playlist', authenticateUser, (req, res) => {
-  db.get('SELECT playlist_data FROM playlists WHERE user_id = ?', [req.user.id], (err, row) => {
-    if (err) return res.status(500).json({ error: 'Database error' });
-    if (row && row.playlist_data) {
-      try {
-        res.json({ playlist: JSON.parse(row.playlist_data) });
-      } catch (e) {
-        res.json({ playlist: [] });
-      }
+app.get('/api/playlist', authenticateUser, async (req, res) => {
+  try {
+    const playlistDoc = await Playlist.findOne({ userId: req.user.id });
+    if (playlistDoc && playlistDoc.playlistData) {
+      res.json({ playlist: playlistDoc.playlistData });
     } else {
       res.json({ playlist: [] });
     }
-  });
+  } catch (err) {
+    console.error('Playlist Fetch Error:', err);
+    res.status(500).json({ error: 'Database error' });
+  }
 });
 
 // Save Playlist
-app.post('/api/playlist', authenticateUser, (req, res) => {
+app.post('/api/playlist', authenticateUser, async (req, res) => {
   const { playlist } = req.body;
   if (!Array.isArray(playlist)) return res.status(400).json({ error: 'Invalid playlist data' });
 
-  const playlistStr = JSON.stringify(playlist);
-
-  db.run(
-    'INSERT INTO playlists (user_id, playlist_data) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET playlist_data = ?',
-    [req.user.id, playlistStr, playlistStr],
-    (err) => {
-      if (err) return res.status(500).json({ error: 'Database error' });
-      res.json({ success: true });
-    }
-  );
+  try {
+    await Playlist.findOneAndUpdate(
+      { userId: req.user.id },
+      { playlistData: playlist },
+      { upsert: true }
+    );
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Playlist Save Error:', err);
+    res.status(500).json({ error: 'Database error' });
+  }
 });
 
 // Room state storage

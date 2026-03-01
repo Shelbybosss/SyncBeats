@@ -1,33 +1,37 @@
-const sqlite3 = require('sqlite3').verbose();
-const path = require('path');
+const mongoose = require('mongoose');
 
-const dbPath = path.resolve(__dirname, 'database.sqlite');
-const db = new sqlite3.Database(dbPath, (err) => {
-    if (err) {
-        console.error('Error opening database', err);
-    } else {
-        console.log('Database connected');
-
-        // Create users table
-        db.run(`
-      CREATE TABLE IF NOT EXISTS users (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        google_id TEXT UNIQUE NOT NULL,
-        email TEXT UNIQUE NOT NULL,
-        name TEXT,
-        picture TEXT
-      )
-    `);
-
-        // Create playlists table
-        db.run(`
-      CREATE TABLE IF NOT EXISTS playlists (
-        user_id INTEGER PRIMARY KEY,
-        playlist_data TEXT,
-        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
-      )
-    `);
-    }
+// Define User Schema
+const userSchema = new mongoose.Schema({
+  googleId: { type: String, required: true, unique: true },
+  email: { type: String, required: true, unique: true },
+  name: String,
+  picture: String,
 });
 
-module.exports = db;
+// Define Playlist Schema
+const playlistSchema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
+  playlistData: { type: Array, default: [] }
+});
+
+const User = mongoose.model('User', userSchema);
+const Playlist = mongoose.model('Playlist', playlistSchema);
+
+// Connection logic
+const connectDB = async () => {
+  try {
+    const uri = process.env.MONGODB_URI;
+    if (!uri) {
+      console.warn('⚠️ MONGODB_URI is not defined in .env! Database connection skipped.');
+      return;
+    }
+
+    await mongoose.connect(uri);
+    console.log('✅ MongoDB connected successfully');
+  } catch (err) {
+    console.error('❌ MongoDB connection error:', err.message);
+    process.exit(1); // Exit process with failure
+  }
+};
+
+module.exports = { connectDB, User, Playlist };
