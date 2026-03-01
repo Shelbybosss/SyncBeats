@@ -802,6 +802,76 @@ body {
   }
 }
 
+/* =========================================
+   Authentication UI
+   ========================================= */
+.auth-container {
+  position: absolute;
+  top: 1.5rem;
+  right: 1.5rem;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.google-btn-container {
+  min-height: 40px;
+  /* Prevent layout shift while GSI loads */
+}
+
+.user-profile {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  background: rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(10px);
+  padding: 0.4rem 0.5rem 0.4rem 1rem;
+  border-radius: 2rem;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.user-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid var(--purple-500);
+}
+
+.user-name {
+  font-weight: 500;
+  font-size: 0.9rem;
+  color: var(--text-primary);
+  max-width: 120px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.btn-small {
+  padding: 0.35rem 0.75rem;
+  font-size: 0.75rem;
+  border-radius: 1rem;
+  margin-left: 0.25rem;
+}
+
+.hidden {
+  display: none !important;
+}
+
+@media (max-width: 640px) {
+  .auth-container {
+    top: 1rem;
+    right: 1rem;
+  }
+
+  .user-name {
+    display: none;
+    /* Hide name on small screens */
+  }
+}
+
 @media (max-width: 480px) {
   .landing-container {
     padding: 1.5rem 1rem;

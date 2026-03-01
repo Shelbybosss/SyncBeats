@@ -24,6 +24,13 @@ const savePlaylistBtn = $('savePlaylistBtn');
 const loadPlaylistBtn = $('loadPlaylistBtn');
 const toast = $('toast');
 
+// Auth DOM
+const googleBtnContainer = $('googleBtnContainer');
+const userProfile = $('userProfile');
+const userAvatar = $('userAvatar');
+const userName = $('userName');
+const logoutBtn = $('logoutBtn');
+
 // ---- State ----
 let player = null;           // YouTube IFrame player
 let playerReady = false;
@@ -31,9 +38,96 @@ let playlist = [];           // [{videoId, title, thumbnail}, ...]
 let currentIndex = -1;
 let ignoreStateChange = false; // prevent sync echo loops
 let seekDebounce = null;
+let currentUser = null;      // Currently logged in user
 
 // ---- Socket.io ----
 const socket = io();
+
+// ---- Auth Logic ----
+async function checkAuthStatus() {
+    try {
+        const res = await fetch('/api/me');
+        if (res.ok) {
+            const data = await res.json();
+            currentUser = data.user;
+            updateAuthUI();
+        } else {
+            initGoogleAuth();
+        }
+    } catch (err) {
+        initGoogleAuth();
+    }
+}
+
+async function initGoogleAuth() {
+    try {
+        const res = await fetch('/api/config');
+        const { clientId } = await res.json();
+
+        if (clientId) {
+            // Need to wait for google library to load if it hasn't
+            const checkGoogle = setInterval(() => {
+                if (window.google && window.google.accounts) {
+                    clearInterval(checkGoogle);
+                    google.accounts.id.initialize({
+                        client_id: clientId,
+                        callback: handleGoogleLogin
+                    });
+                    google.accounts.id.renderButton(
+                        googleBtnContainer,
+                        { theme: 'outline', size: 'large', shape: 'pill' }
+                    );
+                    updateAuthUI();
+                }
+            }, 100);
+        }
+    } catch (err) {
+        console.error('Failed to init Google Auth', err);
+    }
+}
+
+async function handleGoogleLogin(response) {
+    try {
+        const res = await fetch('/api/auth/google', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ credential: response.credential })
+        });
+
+        const data = await res.json();
+        if (data.success) {
+            currentUser = data.user;
+            updateAuthUI();
+            showToast(`Welcome back, ${currentUser.name.split(' ')[0]}! 👋`);
+        }
+    } catch (err) {
+        console.error('Login failed', err);
+        showToast('Login failed. Please try again.');
+    }
+}
+
+logoutBtn.addEventListener('click', async () => {
+    try {
+        await fetch('/api/auth/logout', { method: 'POST' });
+        currentUser = null;
+        updateAuthUI();
+        showToast('Logged out successfully');
+    } catch (err) {
+        console.error('Logout error', err);
+    }
+});
+
+function updateAuthUI() {
+    if (currentUser) {
+        googleBtnContainer.classList.add('hidden');
+        userProfile.classList.remove('hidden');
+        userAvatar.src = currentUser.picture;
+        userName.textContent = currentUser.name;
+    } else {
+        googleBtnContainer.classList.remove('hidden');
+        userProfile.classList.add('hidden');
+    }
+}
 
 // ---- Background Animation ----
 function createFloatingHearts() {
@@ -440,25 +534,51 @@ socket.on('sync-video-change', (data) => {
     }
 });
 
-// ---- Personal Playlist (localStorage) ----
-savePlaylistBtn.addEventListener('click', () => {
+// ---- Personal Playlist (Database) ----
+savePlaylistBtn.addEventListener('click', async () => {
     if (playlist.length === 0) {
         showToast('No videos to save');
         return;
     }
-    localStorage.setItem('syncbeats-playlist', JSON.stringify(playlist));
-    showToast(`Saved ${playlist.length} video${playlist.length > 1 ? 's' : ''} to your playlist 💾`);
-});
 
-loadPlaylistBtn.addEventListener('click', () => {
-    const saved = localStorage.getItem('syncbeats-playlist');
-    if (!saved) {
-        showToast('No saved playlist found');
+    if (!currentUser) {
+        showToast('Please login to save your playlist');
         return;
     }
 
     try {
-        const videos = JSON.parse(saved);
+        const res = await fetch('/api/playlist', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ playlist })
+        });
+
+        if (res.ok) {
+            showToast(`Saved ${playlist.length} video${playlist.length > 1 ? 's' : ''} to your playlist 💾`);
+        } else {
+            showToast('Failed to save playlist');
+        }
+    } catch (err) {
+        showToast('Error saving playlist');
+    }
+});
+
+loadPlaylistBtn.addEventListener('click', async () => {
+    if (!currentUser) {
+        showToast('Please login to load your playlist');
+        return;
+    }
+
+    try {
+        const res = await fetch('/api/playlist');
+        if (!res.ok) {
+            showToast('Failed to load playlist');
+            return;
+        }
+
+        const data = await res.json();
+        const videos = data.playlist;
+
         if (!Array.isArray(videos) || videos.length === 0) {
             showToast('Saved playlist is empty');
             return;
@@ -474,10 +594,11 @@ loadPlaylistBtn.addEventListener('click', () => {
                 }
             });
         });
-    } catch {
+    } catch (err) {
         showToast('Error loading saved playlist');
     }
 });
 
 // ---- Init ----
 renderPlaylist();
+checkAuthStatus();

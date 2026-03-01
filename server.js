@@ -2,17 +2,145 @@ const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const path = require('path');
+require('dotenv').config();
+const cookieParser = require('cookie-parser');
+const { OAuth2Client } = require('google-auth-library');
+const jwt = require('jsonwebtoken');
+const db = require('./db');
 
 const app = express();
 const server = http.createServer(app);
+
+// Auth Setup
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
+const JWT_SECRET = process.env.JWT_SECRET || 'syncbeats_super_secret_key_2026'; // Fallback for dev
+const client = new OAuth2Client(GOOGLE_CLIENT_ID);
 const io = new Server(server, {
   cors: { origin: '*' }
 });
 
 const PORT = process.env.PORT || 3000;
 
+// Middleware
+app.use(express.json());
+app.use(cookieParser());
+
 // Serve static files
 app.use(express.static(path.join(__dirname, 'public')));
+
+// ==== API Routes ====
+
+// Config route for frontend
+app.get('/api/config', (req, res) => {
+  res.json({ clientId: GOOGLE_CLIENT_ID });
+});
+
+// Middleware to verify JWT
+const authenticateUser = (req, res, next) => {
+  const token = req.cookies.auth_token;
+  if (!token) return res.status(401).json({ error: 'Unauthorized' });
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    req.user = decoded;
+    next();
+  } catch (err) {
+    res.status(401).json({ error: 'Invalid token' });
+  }
+};
+
+// Verify Google Token and Login
+app.post('/api/auth/google', async (req, res) => {
+  try {
+    const { credential } = req.body;
+    const ticket = await client.verifyIdToken({
+      idToken: credential,
+      audience: GOOGLE_CLIENT_ID,
+    });
+    const payload = ticket.getPayload();
+    const { sub: googleId, email, name, picture } = payload;
+
+    // Check if user exists, or insert
+    db.get('SELECT id FROM users WHERE google_id = ?', [googleId], (err, row) => {
+      if (err) return res.status(500).json({ error: 'Database error' });
+
+      let userId;
+      if (row) {
+        // User exists, just sign token
+        userId = row.id;
+        signAndSendToken(res, userId, googleId, email, name, picture);
+      } else {
+        // Insert new user
+        db.run(
+          'INSERT INTO users (google_id, email, name, picture) VALUES (?, ?, ?, ?)',
+          [googleId, email, name, picture],
+          function (err) {
+            if (err) return res.status(500).json({ error: 'Database error' });
+            userId = this.lastID;
+            signAndSendToken(res, userId, googleId, email, name, picture);
+          }
+        );
+      }
+    });
+  } catch (err) {
+    console.error('Google Auth Error:', err);
+    res.status(401).json({ error: 'Authentication failed' });
+  }
+});
+
+function signAndSendToken(res, id, googleId, email, name, picture) {
+  const token = jwt.sign({ id, googleId, email, name, picture }, JWT_SECRET, { expiresIn: '7d' });
+  res.cookie('auth_token', token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
+  });
+  res.json({ success: true, user: { id, email, name, picture } });
+}
+
+// Get Current User
+app.get('/api/me', authenticateUser, (req, res) => {
+  res.json({ user: req.user });
+});
+
+// Logout
+app.post('/api/auth/logout', (req, res) => {
+  res.clearCookie('auth_token');
+  res.json({ success: true });
+});
+
+// Get Playlist
+app.get('/api/playlist', authenticateUser, (req, res) => {
+  db.get('SELECT playlist_data FROM playlists WHERE user_id = ?', [req.user.id], (err, row) => {
+    if (err) return res.status(500).json({ error: 'Database error' });
+    if (row && row.playlist_data) {
+      try {
+        res.json({ playlist: JSON.parse(row.playlist_data) });
+      } catch (e) {
+        res.json({ playlist: [] });
+      }
+    } else {
+      res.json({ playlist: [] });
+    }
+  });
+});
+
+// Save Playlist
+app.post('/api/playlist', authenticateUser, (req, res) => {
+  const { playlist } = req.body;
+  if (!Array.isArray(playlist)) return res.status(400).json({ error: 'Invalid playlist data' });
+
+  const playlistStr = JSON.stringify(playlist);
+
+  db.run(
+    'INSERT INTO playlists (user_id, playlist_data) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET playlist_data = ?',
+    [req.user.id, playlistStr, playlistStr],
+    (err) => {
+      if (err) return res.status(500).json({ error: 'Database error' });
+      res.json({ success: true });
+    }
+  );
+});
 
 // Room state storage
 const rooms = new Map();

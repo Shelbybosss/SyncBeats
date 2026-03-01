@@ -12,6 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap"
     rel="stylesheet">
   <link rel="stylesheet" href="style.css">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 
 <body>
@@ -20,6 +21,20 @@
 
   <!-- ===================== LANDING PAGE ===================== -->
   <div id="landingPage" class="page active">
+
+    <!-- Auth Section (Top Right) -->
+    <div class="auth-container" id="authContainer">
+      <!-- Google Sign In Button Container -->
+      <div id="googleBtnContainer" class="google-btn-container hidden"></div>
+
+      <!-- User Profile (Hidden by default) -->
+      <div id="userProfile" class="user-profile hidden">
+        <img id="userAvatar" src="" alt="Avatar" class="user-avatar" />
+        <span id="userName" class="user-name"></span>
+        <button id="logoutBtn" class="btn btn-outline btn-small">Logout</button>
+      </div>
+    </div>
+
     <div class="landing-container">
       <div class="logo-section">
         <div class="logo-icon">
