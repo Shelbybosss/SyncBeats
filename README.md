@@ -2,7 +2,8 @@
 
 SyncBeats is a real-time synchronized music/video listening application designed for couples and friends. Paste a YouTube link, and listen together in perfect sync, no matter the distance.
 
-![SyncBeats Preview](public/index.html) <!-- Note: Replace with actual screenshot link if hosted -->
+<img width="1912" height="876" alt="image" src="https://github.com/user-attachments/assets/ec8a88ee-5bbf-4e02-a977-871d0f460666" />
+
 
 ## ✨ Features
 
